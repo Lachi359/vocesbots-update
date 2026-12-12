@@ -425,10 +425,56 @@ _ultimo_global = 0.0
 _ultimo_mensaje_por_usuario = {}
 _lock = threading.Lock()
 
-PATRON_REGALAME = re.compile(
-    r"\b(regalame|regálame|regalas|regalás|regalen|regalar|"
-    r"regalarme|regalarnos|regalito|regalitos)\b", re.IGNORECASE
-)
+# OJO: el texto llega sin tildes y sin letras repetidas ("llave" -> "lave").
+_RG_COSA = r"(?:skins?|diamantes?|diamas?|pase|gemas?|monedas?|pavos|robux|cofres?|recargas?)"
+_RG_FAVOR = r"(?:porfa|porfis|porfavor|por favor|plis|pls|please)"
+
+# Pedidos claros
+_RG_DIRECTOS = [re.compile(x) for x in (
+    r"\bre? ?ga? ?l[ae]?n? ?(?:me|nos)(?:l[oa]s?)?\b",
+    r"\b(?:me|nos) (?:l[oa]s? )?(?:(?:puedes|puede|podrias|podria|vas a|quieres) )?regal(?:a|as|an|ar|aria|arias|aras)\b",
+    r"\bregalar(?:me|nos)(?:l[oa]s?)?\b",
+    r"\b(?:regalas|regalen)\b",
+    r"\b(?:vas a|van a|puedes|pueden|podrias|podrian) regalar\b",
+    rf"\bregala (?:un|una|algo|{_RG_COSA})\b",
+    r"\b(?:obsequiame|obsequias|doname|sorteame|yapeame)\b",
+    rf"\b(?:dame|me das|pasame|me pasas|mandame|me mandas|enviame|me envias|tirame|invitame|me invitas)\b.{{0,20}}\b{_RG_COSA}\b",
+    rf"\b{_RG_COSA}\b.{{0,15}}\b(?:gratis|{_RG_FAVOR})\b",
+)]
+# Pedidos indirectos: no cuentan si es un agradecimiento o un ofrecimiento
+_RG_INDIRECTOS = [re.compile(x) for x in (
+    r"\bregalit[oa]s?\b",
+    rf"\bregalo\b.{{0,20}}\b(?:{_RG_FAVOR}|para mi)\b",
+)]
+_RG_NO_ES_PEDIDO = re.compile(r"\b(?:gracias|te (?:mando|envio|doy|dejo)|les (?:mando|envio|doy|dejo))\b")
+
+_RG_LEET = dict(zip("013457@$", "oieastas"))
+
+
+def _normalizar_pedido(s):
+    t = unicodedata.normalize("NFD", s.lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    # numeros y simbolos usados como letras, solo pegados a una letra
+    c = list(t)
+    for i, x in enumerate(c):
+        if x in _RG_LEET and ((i > 0 and c[i - 1].isalpha()) or (i + 1 < len(c) and c[i + 1].isalpha())):
+            c[i] = _RG_LEET[x]
+    t = "".join(c)
+    t = re.sub(r"(?<=\b[a-z])[ .\-_*]+(?=[a-z]\b)", "", t)   # "r e g a l a" -> "regala"
+    t = re.sub(r"[^a-z0-9]+", " ", t)
+    t = re.sub(r"([a-z])\1+", r"\1", t)                      # "regaaalame" -> "regalame"
+    return t.strip()
+
+
+def pide_regalo(mensaje):
+    t = _normalizar_pedido(mensaje or "")
+    if not t:
+        return False
+    if any(p.search(t) for p in _RG_DIRECTOS):
+        return True
+    if _RG_NO_ES_PEDIDO.search(t):
+        return False
+    return any(p.search(t) for p in _RG_INDIRECTOS)
 
 _pediches_advertidos = {}
 COOLDOWN_AVISO_REGALAME = 10.0
@@ -528,7 +574,7 @@ def es_comentario_valido(usuario, mensaje_box):
         return False
 
     # 1) Advertencia de "regálame" (se hace sobre el original)
-    if PATRON_REGALAME.search(mensaje):
+    if pide_regalo(mensaje):
         registrar_evento_regalame(usuario)
         return False
 
